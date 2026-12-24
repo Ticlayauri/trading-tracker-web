@@ -265,18 +265,24 @@
     const APIDATA_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
     const CONFIG_NAME = 'tracker-config.json';
 
-    async function findAppDataConfig() {
+    async function findAppDataConfigIds() {
         const q = encodeURIComponent(`name='${CONFIG_NAME}' and 'appDataFolder' in parents and trashed=false`);
-        const res = await gapi('GET', `${DRIVE_API}/files?q=${q}&fields=files(id)&pageSize=1`);
+        const res = await gapi('GET', `${DRIVE_API}/files?q=${q}&spaces=appDataFolder&fields=files(id)&pageSize=20`);
         const data = await res.json();
-        return (data.files && data.files[0]) ? data.files[0].id : null;
+        return (data.files || []).map(f => f.id);
     }
 
-    async function loadRemoteConfig() {
-        const id = await findAppDataConfig();
-        if (!id) return null;
-        const res = await gapi('GET', `${DRIVE_API}/files/${id}?alt=media`);
-        return res.json();
+    async function loadRemoteConfigs() {
+        const ids = await findAppDataConfigIds();
+        const configs = [];
+        for (const id of ids.slice(0, 10)) {
+            try {
+                const res = await gapi('GET', `${DRIVE_API}/files/${id}?alt=media`);
+                const cfg = await res.json();
+                if (cfg && cfg.sheetId) configs.push(cfg);
+            } catch (e) { /* config corrupta, ignorar */ }
+        }
+        return configs;
     }
 
     async function saveRemoteConfig() {
@@ -285,9 +291,9 @@
             folderId: state.folderId,
             updatedAt: new Date().toISOString()
         };
-        const id = await findAppDataConfig();
-        if (id) {
-            await gapi('PATCH', `${APIDATA_UPLOAD}/${id}?uploadType=media`, cfg);
+        const ids = await findAppDataConfigIds();
+        if (ids.length > 0) {
+            await gapi('PATCH', `${APIDATA_UPLOAD}/${ids[0]}?uploadType=media`, cfg);
             return;
         }
         const boundary = '-------cfg' + Math.random().toString(36).slice(2);
@@ -309,35 +315,56 @@
         }
     }
 
+    async function sheetRowCount(sheetId) {
+        try {
+            const res = await gapi('GET',
+                `${SHEETS_API}/${sheetId}/values/${encodeURIComponent(TABS.operations + '!A:B')}`);
+            const data = await res.json();
+            return (data.values || []).filter(r => r && r.length > 1 && r[1]).length;
+        } catch (e) {
+            return 0;
+        }
+    }
+
     async function ensureSpreadsheet() {
         if (state.backendReady) return;
 
-        // 1) Config remota: misma cuenta de Google en cualquier dispositivo
+        // Candidatos: configs remotas (appData) + ID local de este navegador
+        const candidates = [];
         try {
-            const remote = await loadRemoteConfig();
-            if (remote && remote.sheetId && await sheetExists(remote.sheetId)) {
-                state.sheetId = remote.sheetId;
-                state.folderId = remote.folderId || null;
-                state.backendReady = true;
-                await ensureDriveFolder();
-                await saveRemoteConfig().catch(() => {});
-                return;
+            for (const cfg of await loadRemoteConfigs()) {
+                if (cfg.sheetId && !candidates.some(c => c.sheetId === cfg.sheetId)) {
+                    candidates.push(cfg);
+                }
             }
         } catch (e) {
             console.warn('No se pudo leer la config remota:', e);
         }
-
-        // 2) ID guardado en este navegador (primera vez en este dispositivo)
         const localSheetId = localStorage.getItem('tt_sheet_id');
-        if (localSheetId && await sheetExists(localSheetId)) {
-            state.sheetId = localSheetId;
+        if (localSheetId && !candidates.some(c => c.sheetId === localSheetId)) {
+            candidates.push({ sheetId: localSheetId, folderId: localStorage.getItem('tt_drive_folder') });
+        }
+
+        // Elegir el primer Sheet existente que tenga datos; si ninguno tiene, el primero válido
+        let chosen = null;
+        let firstValid = null;
+        for (const c of candidates.slice(0, 5)) {
+            if (!await sheetExists(c.sheetId)) continue;
+            if (!firstValid) firstValid = c;
+            if (await sheetRowCount(c.sheetId) > 0) { chosen = c; break; }
+        }
+        chosen = chosen || firstValid;
+
+        if (chosen) {
+            state.sheetId = chosen.sheetId;
+            state.folderId = chosen.folderId || null;
             state.backendReady = true;
             await ensureDriveFolder();
             await saveRemoteConfig().catch(() => {});
             return;
         }
 
-        // 3) Crear spreadsheet nuevo con todas las pestañas
+        // Crear spreadsheet nuevo con todas las pestañas
         const createRes = await gapi('POST', SHEETS_API, {
             properties: { title: 'Trading Tracker' }
         });
