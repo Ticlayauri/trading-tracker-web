@@ -7,7 +7,7 @@
     'use strict';
 
     const LOCAL_URL = 'http://localhost:8080';
-    const SCOPES = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file';
+    const SCOPES = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata';
     const SHEETS_API = 'https://sheets.googleapis.com/v4/spreadsheets';
     const DRIVE_API = 'https://www.googleapis.com/drive/v3';
     const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
@@ -181,6 +181,7 @@
                     try {
                         sessionStorage.setItem('tt_token', state.token);
                         sessionStorage.setItem('tt_exp', String(state.tokenExpiry));
+                        sessionStorage.setItem('tt_scopes', SCOPES);
                     } catch (e) {}
                     hideAuthOverlay();
                     const resolvers = state.authResolvers || [];
@@ -197,8 +198,13 @@
         if (state.mode !== 'cloud') return;
         // Token vigente en memoria
         if (state.token && Date.now() < state.tokenExpiry) return;
-        // Restaurar token previo de la sesión (si no expiró)
+        // Restaurar token previo de la sesión (si no expiró y tiene los scopes actuales)
         try {
+            if (sessionStorage.getItem('tt_scopes') !== SCOPES) {
+                sessionStorage.removeItem('tt_token');
+                sessionStorage.removeItem('tt_exp');
+                sessionStorage.setItem('tt_scopes', SCOPES);
+            }
             const t = sessionStorage.getItem('tt_token');
             const e = parseInt(sessionStorage.getItem('tt_exp') || '0', 10);
             if (t && Date.now() < e) {
@@ -252,18 +258,86 @@
         return res;
     }
 
+    // ---------- Config remota (appDataFolder de Drive) ----------
+    // Permite que la misma cuenta de Google encuentre su Sheet en cualquier
+    // dispositivo/navegador, sin depender del localStorage.
+
+    const APIDATA_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
+    const CONFIG_NAME = 'tracker-config.json';
+
+    async function findAppDataConfig() {
+        const q = encodeURIComponent(`name='${CONFIG_NAME}' and 'appDataFolder' in parents and trashed=false`);
+        const res = await gapi('GET', `${DRIVE_API}/files?q=${q}&fields=files(id)&pageSize=1`);
+        const data = await res.json();
+        return (data.files && data.files[0]) ? data.files[0].id : null;
+    }
+
+    async function loadRemoteConfig() {
+        const id = await findAppDataConfig();
+        if (!id) return null;
+        const res = await gapi('GET', `${DRIVE_API}/files/${id}?alt=media`);
+        return res.json();
+    }
+
+    async function saveRemoteConfig() {
+        const cfg = {
+            sheetId: state.sheetId,
+            folderId: state.folderId,
+            updatedAt: new Date().toISOString()
+        };
+        const id = await findAppDataConfig();
+        if (id) {
+            await gapi('PATCH', `${APIDATA_UPLOAD}/${id}?uploadType=media`, cfg);
+            return;
+        }
+        const boundary = '-------cfg' + Math.random().toString(36).slice(2);
+        const meta = { name: CONFIG_NAME, parents: ['appDataFolder'], mimeType: 'application/json' };
+        const head = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n`;
+        const tail = `\r\n--${boundary}--`;
+        const blob = new Blob([head, JSON.stringify(cfg), tail], { type: `multipart/related; boundary=${boundary}` });
+        await gapi('POST', `${APIDATA_UPLOAD}?uploadType=multipart`, blob);
+    }
+
     // ---------- Google Sheets ----------
+
+    async function sheetExists(sheetId) {
+        try {
+            const res = await gapi('GET', `${SHEETS_API}/${sheetId}`);
+            return res.ok;
+        } catch (e) {
+            return false;
+        }
+    }
 
     async function ensureSpreadsheet() {
         if (state.backendReady) return;
-        state.sheetId = localStorage.getItem('tt_sheet_id') || null;
-        if (state.sheetId) {
-            try {
-                const res = await gapi('GET', `${SHEETS_API}/${state.sheetId}`);
-                if (res.ok) { state.backendReady = true; await ensureDriveFolder(); return; }
-            } catch (e) { /* crear uno nuevo */ }
+
+        // 1) Config remota: misma cuenta de Google en cualquier dispositivo
+        try {
+            const remote = await loadRemoteConfig();
+            if (remote && remote.sheetId && await sheetExists(remote.sheetId)) {
+                state.sheetId = remote.sheetId;
+                state.folderId = remote.folderId || null;
+                state.backendReady = true;
+                await ensureDriveFolder();
+                await saveRemoteConfig().catch(() => {});
+                return;
+            }
+        } catch (e) {
+            console.warn('No se pudo leer la config remota:', e);
         }
-        // Crear spreadsheet con todas las pestañas
+
+        // 2) ID guardado en este navegador (primera vez en este dispositivo)
+        const localSheetId = localStorage.getItem('tt_sheet_id');
+        if (localSheetId && await sheetExists(localSheetId)) {
+            state.sheetId = localSheetId;
+            state.backendReady = true;
+            await ensureDriveFolder();
+            await saveRemoteConfig().catch(() => {});
+            return;
+        }
+
+        // 3) Crear spreadsheet nuevo con todas las pestañas
         const createRes = await gapi('POST', SHEETS_API, {
             properties: { title: 'Trading Tracker' }
         });
@@ -277,12 +351,23 @@
         await gapi('POST', `${SHEETS_API}/${state.sheetId}:batchUpdate`, { requests });
         state.backendReady = true;
         await ensureDriveFolder();
+        await saveRemoteConfig().catch(() => {});
     }
 
     async function ensureDriveFolder() {
-        if (state.folderId) return;
-        state.folderId = localStorage.getItem('tt_drive_folder') || null;
-        if (state.folderId) return;
+        // Verificar que el folderId actual (remoto o local) siga existiendo
+        const candidates = [state.folderId, localStorage.getItem('tt_drive_folder')].filter(Boolean);
+        for (const candidate of candidates) {
+            try {
+                const res = await gapi('GET', `${DRIVE_API}/files/${candidate}?fields=id`);
+                if (res.ok) {
+                    state.folderId = candidate;
+                    localStorage.setItem('tt_drive_folder', candidate);
+                    return;
+                }
+            } catch (e) { /* probar siguiente */ }
+        }
+        state.folderId = null;
         const q = encodeURIComponent("name='TradingTracker-Images' and mimeType='application/vnd.google-apps.folder' and trashed=false");
         const listRes = await gapi('GET', `${DRIVE_API}/files?q=${q}&fields=files(id,name)&pageSize=10`);
         const list = await listRes.json();
