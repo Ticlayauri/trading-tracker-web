@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Registro de Trading - Opciones</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>📈 Registro de Trading - Opciones</h1>
+            <div class="header-controls">
+                <select id="themeSelector" class="theme-selector">
+                    <option value="light">☀️ Claro</option>
+                    <option value="dark">🌙 Oscuro</option>
+                </select>
+            </div>
+        </header>
+
+        <nav class="tabs">
+            <button class="tab active" data-tab="operations">📋 Operaciones</button>
+            <button class="tab" data-tab="new-operation">➕ Registrar Nueva Operación</button>
+            <button class="tab" data-tab="performance-calendar">📆 Calendario de Rendimiento</button>
+            <button class="tab" data-tab="actions">📊 Acciones</button>
+            <button class="tab" data-tab="strategies">🎯 Estrategias</button>
+            <button class="tab" data-tab="statistics">📈 Estadísticas</button>
+            <button class="tab" data-tab="account">💰 Historial de Cuenta</button>
+            <button class="tab" data-tab="export">💾 Exportar</button>
+            <button class="tab" data-tab="settings">⚙️ Configuración</button>
+        </nav>
+
+        <!-- Panel de Operaciones -->
+        <div id="panelOperations" class="panel active">
+            <div class="view-controls">
+                <div class="view-toggle">
+                    <button id="btnGrouped" class="btn-toggle active" data-view="grouped">📦 Agrupadas</button>
+                    <button id="btnUngrouped" class="btn-toggle" data-view="ungrouped">📄 Desagrupadas</button>
+                </div>
+                <div class="filters-row">
+                    <select id="filterStatus" class="filter-select">
+                        <option value="all">Todas</option>
+                        <option value="bought">Solo Compradas</option>
+                        <option value="sold">Compradas y Vendidas</option>
+                    </select>
+                    <select id="filterAction" class="filter-select">
+                        <option value="">Todas las acciones</option>
+                    </select>
+                    <select id="filterStrategy" class="filter-select">
+                        <option value="">Todas las estrategias</option>
+                    </select>
+                    <select id="filterType" class="filter-select">
+                        <option value="">Todos los tipos</option>
+                        <option value="CALL">CALL</option>
+                        <option value="PUT">PUT</option>
+                    </select>
+                    <select id="sortBy" class="filter-select">
+                        <option value="buyDate-desc">Fecha Compra (Reciente)</option>
+                        <option value="buyDate-asc">Fecha Compra (Antigua)</option>
+                        <option value="sellDate-desc">Fecha Venta (Reciente)</option>
+                        <option value="sellDate-asc">Fecha Venta (Antigua)</option>
+                        <option value="action-asc">Acción (A-Z)</option>
+                        <option value="action-desc">Acción (Z-A)</option>
+                        <option value="profit-desc">% Ganancia (Mayor)</option>
+                        <option value="profit-asc">% Ganancia (Menor)</option>
+                        <option value="loss-desc">% Pérdida (Mayor)</option>
+                    </select>
+                    <input type="text" id="searchInput" class="search-input" placeholder="🔍 Buscar...">
+                </div>
+            </div>
+
+            <div id="operationsList" class="operations-list">
+                <!-- Las operaciones se cargarán aquí -->
+            </div>
+        </div>
+
+        <!-- Panel de Nueva Operación -->
+        <div id="panelNew-operation" class="panel">
+            <div class="new-operation-container">
+                <h2>Registrar Nueva Operación</h2>
+                <form id="newOperationForm">
+                    <div class="form-section">
+                        <h3>Datos de Compra</h3>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>Acción *</label>
+                                <select id="newOperationAction" required>
+                                    <option value="">Seleccionar...</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>Tipo *</label>
+                                <select id="newOperationType" required>
+                                    <option value="">Seleccionar...</option>
+                                    <option value="CALL">CALL</option>
+                                    <option value="PUT">PUT</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>Precio de Compra *</label>
+                                <input type="number" id="newOperationBuyPrice" step="0.01" required>
+                            </div>
+                            <div class="form-group">
+                                <label>Fecha de Compra *</label>
+                                <input type="date" id="newOperationBuyDate" required>
+                            </div>
+                            <div class="form-group">
+                                <label>Hora de Compra</label>
+                                <input type="time" id="newOperationBuyTime">
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>Estrategia</label>
+                                <select id="newOperationStrategy">
+                                    <option value="">Sin estrategia</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>Color de Marca</label>
+                                <input type="color" id="newOperationColor" value="#3498db">
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label>Comentarios</label>
+                            <textarea id="newOperationComments" rows="3"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label>Imágenes</label>
+                            <input type="file" id="newOperationImages" multiple accept="image/*">
+                            <p class="image-hint">Haz clic en una miniatura para verla en grande.</p>
+                            <div id="newOperationImagesPreview" class="images-preview"></div>
+                        </div>
+                    </div>
+
+                    <div class="form-section">
+                        <h3>Opciones Compradas</h3>
+                        <div class="form-group">
+                            <label>Cantidad de Opciones *</label>
+                            <input type="number" id="newOperationQuantity" min="1" value="1" required>
+                            <button type="button" id="btnGenerateOptions" class="btn btn-secondary">Generar Campos de Opciones</button>
+                        </div>
+                        <div id="newOperationOptionsList" class="options-form-list"></div>
+                    </div>
+
+                    <div class="form-group">
+                        <label>
+                            <input type="checkbox" id="newOperationLocked"> 🔒 Bloquear operación (no editable)
+                        </label>
+                    </div>
+
+                    <div class="form-actions" style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 30px; padding-top: 20px; border-top: 1px solid var(--border-color);">
+                        <button type="submit" class="btn btn-primary" style="min-width: 200px; padding: 12px 24px; font-size: 16px;">💾 Guardar Operación</button>
+                        <button type="reset" class="btn btn-secondary" style="min-width: 150px; padding: 12px 24px; font-size: 16px;">🔄 Limpiar Formulario</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Panel de Calendario de Rendimiento -->
+        <div id="panelPerformance-calendar" class="panel">
+            <div class="calendar-container">
+                <div class="calendar-header">
+                    <div class="calendar-navigation">
+                        <button id="prevMonth" class="btn btn-secondary">◀</button>
+                        <h2 id="currentMonth">Enero 2024</h2>
+                        <button id="nextMonth" class="btn btn-secondary">▶</button>
+                    </div>
+                    <div class="calendar-controls">
+                        <button id="todayBtn" class="btn btn-primary">Hoy</button>
+                        <select id="monthSelector" class="filter-select">
+                            <option value="0">Enero</option>
+                            <option value="1">Febrero</option>
+                            <option value="2">Marzo</option>
+                            <option value="3">Abril</option>
+                            <option value="4">Mayo</option>
+                            <option value="5">Junio</option>
+                            <option value="6">Julio</option>
+                            <option value="7">Agosto</option>
+                            <option value="8">Septiembre</option>
+                            <option value="9">Octubre</option>
+                            <option value="10">Noviembre</option>
+                            <option value="11">Diciembre</option>
+                        </select>
+                        <select id="yearSelector" class="filter-select">
+                            <!-- Se llenará dinámicamente -->
+                        </select>
+                    </div>
+                </div>
+                
+                <div class="calendar-weekdays">
+                    <div class="weekday">Dom</div>
+                    <div class="weekday">Lun</div>
+                    <div class="weekday">Mar</div>
+                    <div class="weekday">Mié</div>
+                    <div class="weekday">Jue</div>
+                    <div class="weekday">Vie</div>
+                    <div class="weekday">Sáb</div>
+                </div>
+                
+                <div id="calendarGrid" class="calendar-grid">
+                    <!-- Se llenará dinámicamente -->
+                </div>
+                
+                <!-- Panel de Resumen de Rango -->
+                <div id="rangeSummary" class="range-summary" style="display: none;">
+                    <h3>📊 Resumen del Rango Seleccionado</h3>
+                    <div class="summary-stats">
+                        <div class="stat-item">
+                            <span class="stat-label">Resultado Total:</span>
+                            <span id="rangeTotal" class="stat-value">$0</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-label">Total de Trades:</span>
+                            <span id="rangeTrades" class="stat-value">0</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-label">Promedio Diario:</span>
+                            <span id="rangeAverage" class="stat-value">$0</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-label">Días en Rango:</span>
+                            <span id="rangeDays" class="stat-value">0</span>
+                        </div>
+                    </div>
+                    <button id="clearRange" class="btn btn-secondary">Limpiar Selección</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Panel de Estadísticas -->
+        <div id="panelStatistics" class="panel">
+            <div class="statistics-container">
+                <div class="statistics-controls">
+                    <select id="statChartType" class="filter-select">
+                        <option value="bar">📊 Barras</option>
+                        <option value="pie">🥧 Circular</option>
+                        <option value="line">📈 Línea</option>
+                    </select>
+                    <button id="btnRefreshStats" class="btn btn-secondary">🔄 Actualizar</button>
+                </div>
+                
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <h3>Total Opciones</h3>
+                        <p id="statTotalOptions">0</p>
+                    </div>
+                    <div class="stat-card">
+                        <h3>Opciones Vendidas</h3>
+                        <p id="statSoldOptions">0</p>
+                    </div>
+                    <div class="stat-card">
+                        <h3>Con Ganancia</h3>
+                        <p id="statProfitable" class="positive">0</p>
+                    </div>
+                    <div class="stat-card">
+                        <h3>Con Pérdida</h3>
+                        <p id="statLoss" class="negative">0</p>
+                    </div>
+                </div>
+                
+                <div class="charts-section">
+                    <div class="chart-container">
+                        <h3>Ganancia vs Pérdida</h3>
+                        <canvas id="profitLossChart"></canvas>
+                    </div>
+                    
+                    <div class="chart-container">
+                        <h3>Ganancia Neta por Acción</h3>
+                        <canvas id="profitByActionChart"></canvas>
+                    </div>
+                    
+                    <div class="chart-container">
+                        <h3>Ganancia Neta por Estrategia</h3>
+                        <canvas id="profitByStrategyChart"></canvas>
+                    </div>
+                </div>
+                
+                <div class="performance-section">
+                    <div class="performance-list">
+                        <h3>🏆 Mejores Rendimientos</h3>
+                        <div id="bestPerformances" class="performance-items"></div>
+                    </div>
+                    <div class="performance-list">
+                        <h3>📉 Peores Rendimientos</h3>
+                        <div id="worstPerformances" class="performance-items"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Panel de Acciones -->
+        <div id="panelActions" class="panel">
+            <div class="list-management">
+                <h2>Gestionar Acciones</h2>
+                <div class="add-item-form">
+                    <input type="text" id="newActionInput" placeholder="Nombre de la acción">
+                    <button id="btnAddAction" class="btn btn-primary">Agregar</button>
+                </div>
+                <ul id="actionsList" class="items-list"></ul>
+            </div>
+        </div>
+
+        <!-- Panel de Estrategias -->
+        <div id="panelStrategies" class="panel">
+            <div class="list-management">
+                <h2>Gestionar Estrategias</h2>
+                <div class="add-item-form">
+                    <input type="text" id="newStrategyName" placeholder="Nombre de la estrategia">
+                    <input type="text" id="newStrategyAuthor" placeholder="Autor (opcional)">
+                    <textarea id="newStrategyDescription" placeholder="Descripción (opcional)"></textarea>
+                    <button id="btnAddStrategy" class="btn btn-primary">Agregar</button>
+                </div>
+                <ul id="strategiesList" class="items-list"></ul>
+            </div>
+        </div>
+
+        <!-- Panel de Cuenta -->
+        <div id="panelAccount" class="panel">
+            <div class="account-management">
+                <div class="account-balance-section">
+                    <h2>💰 Saldo Actual</h2>
+                    <div class="balance-controls">
+                        <input type="number" id="currentBalance" step="0.01" readonly>
+                        <button id="btnToggleBalanceLock" class="btn btn-secondary" title="Bloquear/Desbloquear">🔒</button>
+                        <button id="btnSaveBalance" class="btn btn-primary" style="display: none;">💾 Guardar</button>
+                    </div>
+                </div>
+                
+                <div class="account-summary">
+                    <div class="summary-item">
+                        <h3>📈 Acción que más aportó</h3>
+                        <p id="bestAction">-</p>
+                    </div>
+                    <div class="summary-item">
+                        <h3>📉 Acción que menos aportó</h3>
+                        <p id="worstAction">-</p>
+                    </div>
+                    <div class="summary-item">
+                        <h3>🎯 Estrategia que más aportó</h3>
+                        <p id="bestStrategy">-</p>
+                    </div>
+                    <div class="summary-item">
+                        <h3>📊 Estrategia que menos aportó</h3>
+                        <p id="worstStrategy">-</p>
+                    </div>
+                </div>
+                
+                <div class="date-range-controls">
+                    <h3>Rango de Fechas</h3>
+                    <input type="date" id="accountDateFrom">
+                    <span>a</span>
+                    <input type="date" id="accountDateTo">
+                    <button id="btnFilterAccountHistory" class="btn btn-secondary">Filtrar</button>
+                    <button id="btnResetAccountFilter" class="btn btn-secondary">Mostrar Todo</button>
+                </div>
+                
+                <div class="chart-container">
+                    <h3>Evolución del Capital</h3>
+                    <canvas id="capitalEvolutionChart"></canvas>
+                </div>
+                
+                <h2>💰 Historial de Entradas</h2>
+                <div class="add-item-form">
+                    <input type="date" id="accountDate" value="">
+                    <input type="number" id="accountAmount" placeholder="Monto" step="0.01">
+                    <textarea id="accountNotes" placeholder="Notas"></textarea>
+                    <button id="btnAddAccountEntry" class="btn btn-primary">➕ Agregar Entrada</button>
+                </div>
+                
+                <h2>💸 Retiros</h2>
+                <div class="add-item-form">
+                    <input type="date" id="withdrawalDate" value="">
+                    <input type="number" id="withdrawalAmount" placeholder="Monto" step="0.01">
+                    <textarea id="withdrawalNotes" placeholder="Notas"></textarea>
+                    <button id="btnAddWithdrawal" class="btn btn-primary">➕ Agregar Retiro</button>
+                </div>
+                
+                <div id="accountHistoryList" class="history-list"></div>
+            </div>
+        </div>
+
+        <!-- Panel de Exportar -->
+        <div id="panelExport" class="panel">
+            <div class="export-container">
+                <h2>💾 Exportar Datos</h2>
+                
+                <div class="export-options">
+                    <div class="export-section">
+                        <h3>📄 Exportar Operaciones</h3>
+                        <select id="exportOperationsView" class="filter-select">
+                            <option value="grouped">Agrupadas</option>
+                            <option value="ungrouped">Desagrupadas</option>
+                        </select>
+                        <select id="exportOperationsSort" class="filter-select">
+                            <option value="buyDate-desc">Fecha Compra (Reciente)</option>
+                            <option value="buyDate-asc">Fecha Compra (Antigua)</option>
+                            <option value="profit-desc">% Ganancia (Mayor)</option>
+                            <option value="profit-asc">% Ganancia (Menor)</option>
+                        </select>
+                        <input type="date" id="exportDateFrom" placeholder="Desde">
+                        <input type="date" id="exportDateTo" placeholder="Hasta">
+                        <button id="btnExportOperationsPDF" class="btn btn-primary">📄 PDF</button>
+                        <button id="btnExportOperationsExcel" class="btn btn-primary">📊 Excel</button>
+                    </div>
+                    
+                    <div class="export-section">
+                        <h3>📈 Exportar Estadísticas</h3>
+                        <select id="exportStatsChartType" class="filter-select">
+                            <option value="bar">Gráfico de Barras</option>
+                            <option value="pie">Gráfico Circular</option>
+                            <option value="line">Gráfico de Línea</option>
+                        </select>
+                        <button id="btnExportStatsPDF" class="btn btn-primary">📄 PDF</button>
+                        <button id="btnExportStatsExcel" class="btn btn-primary">📊 Excel</button>
+                    </div>
+                    
+                    <div class="export-section">
+                        <h3>💰 Exportar Historial de Cuenta</h3>
+                        <input type="date" id="exportAccountDateFrom" placeholder="Desde">
+                        <input type="date" id="exportAccountDateTo" placeholder="Hasta">
+                        <button id="btnExportAccountPDF" class="btn btn-primary">📄 PDF</button>
+                        <button id="btnExportAccountExcel" class="btn btn-primary">📊 Excel</button>
+                    </div>
+                    
+                    <div class="export-section">
+                        <h3>💾 Exportar Todo (JSON)</h3>
+                        <p>Exporta todos los datos en formato JSON para respaldo o migración.</p>
+                        <button id="btnExportData" class="btn btn-primary">📥 Descargar JSON</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Panel de Configuración -->
+        <div id="panelSettings" class="panel">
+            <div class="settings-container">
+                <h2>⚙️ Configuración</h2>
+                
+                <div class="settings-section">
+                    <h3>🎨 Apariencia</h3>
+                    <div class="form-group">
+                        <label>Tema</label>
+                        <select id="settingsTheme" class="filter-select">
+                            <option value="light">☀️ Claro</option>
+                            <option value="dark">🌙 Oscuro</option>
+                            <option value="default">🎨 Por Defecto</option>
+                            <option value="custom">🎨 Personalizado</option>
+                        </select>
+                    </div>
+                    
+                    <div id="customThemeSection" style="display: none;">
+                        <div class="form-group">
+                            <label>Color Primario</label>
+                            <input type="color" id="customPrimaryColor" value="#3498db">
+                        </div>
+                        <div class="form-group">
+                            <label>Color Secundario</label>
+                            <input type="color" id="customSecondaryColor" value="#2ecc71">
+                        </div>
+                        <div class="form-group">
+                            <label>Color de Fondo</label>
+                            <input type="color" id="customBgColor" value="#ffffff">
+                        </div>
+                        <div class="form-group">
+                            <label>Color de Texto</label>
+                            <input type="color" id="customTextColor" value="#333333">
+                        </div>
+                        <button id="btnSaveCustomTheme" class="btn btn-primary">💾 Guardar Tema Personalizado</button>
+                    </div>
+                </div>
+                
+                <div class="settings-section">
+                    <h3>💾 Datos</h3>
+                    <p id="storageModeInfo">Modo local: los datos se guardan en la carpeta <code>/data</code> de este equipo.</p>
+                    <p><strong>Ubicación:</strong> <code id="dataPath">Cargando...</code></p>
+                    <div id="cloudDataSection" style="display:none;">
+                        <p>En la nube los datos se guardan en tu Google Sheet <strong>"Trading Tracker"</strong> y las imágenes en la carpeta <strong>"TradingTracker-Images"</strong> de tu Drive.</p>
+                        <button id="btnMigrateLocal" class="btn btn-secondary" style="display:none;">☁️ Importar datos desde copia local</button>
+                        <span id="migrateStatus" style="margin-left:8px;font-size:13px;"></span>
+                    </div>
+                    <div class="settings-info">
+                        <h4>Archivos de datos (modo local):</h4>
+                        <ul>
+                            <li>operations.json - Operaciones</li>
+                            <li>actions.json - Acciones</li>
+                            <li>strategies.json - Estrategias</li>
+                            <li>accountHistory.json - Historial</li>
+                            <li>withdrawals.json - Retiros</li>
+                            <li>accountBalance.json - Saldo</li>
+                            <li>preferences.json - Preferencias</li>
+                            <li>images/ - Imágenes</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal para Nueva/Editar Operación -->
+    <div id="operationModal" class="modal">
+        <div class="modal-content">
+            <span class="close">&times;</span>
+            <h2 id="modalTitle">Nueva Operación</h2>
+            <form id="operationForm">
+                <input type="hidden" id="operationId">
+                
+                <div class="form-group">
+                    <label>Acción *</label>
+                    <select id="operationAction" required>
+                        <option value="">Seleccionar...</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label>Tipo *</label>
+                    <select id="operationType" required>
+                        <option value="">Seleccionar...</option>
+                        <option value="CALL">CALL</option>
+                        <option value="PUT">PUT</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label>Precio de Compra *</label>
+                    <input type="number" id="operationBuyPrice" step="0.01" required>
+                </div>
+
+                <div class="form-group">
+                    <label>Fecha de Compra *</label>
+                    <input type="date" id="operationBuyDate" required>
+                </div>
+
+                <div class="form-group">
+                    <label>Hora de Compra</label>
+                    <input type="time" id="operationBuyTime">
+                </div>
+
+                <div class="form-group">
+                    <label>Estrategia</label>
+                    <select id="operationStrategy">
+                        <option value="">Sin estrategia</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label>Comentarios</label>
+                    <textarea id="operationComments" rows="3"></textarea>
+                </div>
+
+                <div class="form-group">
+                    <label>Color de Marca</label>
+                    <input type="color" id="operationColor" value="#3498db">
+                </div>
+
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="operationLocked"> Bloquear operación (no editable)
+                    </label>
+                </div>
+
+                <div class="form-group">
+                    <label>Imágenes</label>
+                    <input type="file" id="operationImages" multiple accept="image/*">
+                    <p class="image-hint">Haz clic en una miniatura para verla en grande.</p>
+                    <div id="operationImagesPreview" class="images-preview"></div>
+                </div>
+
+                <h3>Opciones de esta Operación</h3>
+                <div class="form-group">
+                    <label>Cantidad de Opciones</label>
+                    <input type="number" id="operationQuantity" min="1" value="1">
+                    <button type="button" id="btnGenerateOptionsEdit" class="btn btn-secondary">Generar Campos</button>
+                </div>
+                <div id="optionsList" class="options-list"></div>
+                <button type="button" id="btnAddOption" class="btn btn-secondary">+ Agregar Opción</button>
+
+                <div class="modal-actions">
+                    <button type="submit" class="btn btn-primary">Guardar</button>
+                    <button type="button" class="btn btn-secondary" id="btnCancelOperation">Cancelar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal para Editar Opción -->
+    <div id="optionModal" class="modal">
+        <div class="modal-content small">
+            <span class="close">&times;</span>
+            <h2>Editar Opción</h2>
+            <form id="optionForm">
+                <input type="hidden" id="optionId">
+                <input type="hidden" id="optionOperationId">
+                
+                <div class="form-group">
+                    <label>Precio de Venta</label>
+                    <input type="number" id="optionSellPrice" step="0.01" placeholder="Dejar vacío si no vendida">
+                </div>
+
+                <div class="form-group">
+                    <label>Fecha de Venta</label>
+                    <input type="date" id="optionSellDate">
+                </div>
+
+                <div class="form-group">
+                    <label>Hora de Venta</label>
+                    <input type="time" id="optionSellTime">
+                </div>
+
+                <div class="form-group" id="optionProfitDisplay" style="display: none;">
+                    <label>Ganancia/Pérdida</label>
+                    <p id="optionProfitPercentage" class="profit-display"></p>
+                </div>
+
+                <div class="modal-actions">
+                    <button type="submit" class="btn btn-primary">Guardar</button>
+                    <button type="button" class="btn btn-secondary" id="btnCancelOption">Cancelar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal para Ver Detalles (Comentarios e Imágenes) -->
+    <div id="detailsModal" class="modal">
+        <div class="modal-content">
+            <span class="close">&times;</span>
+            <h2 id="detailsTitle">Detalles de Operación</h2>
+            <div id="detailsContent">
+                <!-- Contenido dinámico -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal para Cambiar Color -->
+    <div id="colorModal" class="modal">
+        <div class="modal-content small">
+            <span class="close">&times;</span>
+            <h2>Cambiar Color de Marca</h2>
+            <div class="form-group">
+                <label>Selecciona un color:</label>
+                <input type="color" id="colorPicker" value="#3498db">
+            </div>
+            <div class="modal-actions">
+                <button type="button" class="btn btn-primary" id="btnSaveColor">Guardar</button>
+                <button type="button" class="btn btn-secondary" id="btnCancelColor">Cancelar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal para Detalles del Día -->
+    <div id="dayDetailsModal" class="modal">
+        <div class="modal-content large">
+            <span class="close">&times;</span>
+            <h2 id="dayDetailsTitle">Detalles del Día</h2>
+            <div id="dayDetailsContent">
+                <!-- Contenido dinámico -->
+            </div>
+        </div>
+    </div>
+
+    <div id="imageLightbox" class="image-lightbox" role="dialog" aria-modal="true" aria-label="Imagen ampliada">
+        <button type="button" class="image-lightbox-close" id="imageLightboxClose" aria-label="Cerrar">&times;</button>
+        <button type="button" class="image-lightbox-nav prev" id="imageLightboxPrev" aria-label="Imagen anterior">&#8249;</button>
+        <img id="imageLightboxImg" alt="Imagen ampliada">
+        <button type="button" class="image-lightbox-nav next" id="imageLightboxNext" aria-label="Imagen siguiente">&#8250;</button>
+        <p class="image-lightbox-hint" id="imageLightboxHint"></p>
+    </div>
+
+    <script src="js/config.js"></script>
+    <script src="js/api.js"></script>
+    <script src="js/app.js"></script>
+    <script src="js/advanced.js"></script>
+</body>
+</html>
+
