@@ -208,7 +208,11 @@ function opcionesMotivo() {
     return [...FIJOS, ...misMotivos()].map(m => `<option>${esc(m)}</option>`).join('') + `<option value="${NUEVO}">Otro (nuevo)…</option>`;
 }
 function prepararMotivos(f, chips) {
-    f.motivo.onchange = () => { f.nuevo.hidden = f.nuevo.required = f.motivo.value !== NUEVO; f.nuevo.hidden = !f.nuevo.required; };
+    f.motivo.onchange = () => {
+        const otro = f.motivo.value === NUEVO;
+        f.nuevo.hidden = !otro;
+        f.nuevo.required = otro;
+    };
     const pintar = () => {
         chips.innerHTML = '';
         misMotivos().forEach(m => {
