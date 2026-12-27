@@ -411,12 +411,18 @@
         localStorage.setItem('tt_drive_folder', state.folderId);
     }
 
+    const cache = {}, filas = {};
+    let pendientes = 0;
+    // Al volver a la app se descartan los datos en memoria (otro dispositivo pudo cambiarlos)
+    document.addEventListener('visibilitychange', () => { Object.keys(cache).forEach(k => delete cache[k]); });
+
     async function sheetRead(tabKey) {
         const tab = TABS[tabKey];
         const res = await gapi('GET',
             `${SHEETS_API}/${state.sheetId}/values/${encodeURIComponent(tab + '!A:B')}`);
         const data = await res.json();
         const rows = data.values || [];
+        filas[tabKey] = rows.length;
         return rows
             .filter(r => r && r.length > 1 && r[1] !== undefined && r[1] !== '')
             .map(r => {
@@ -429,18 +435,22 @@
         const tab = TABS[tabKey];
         const keyFn = KEY_FN[tabKey];
         const rows = (items || []).map(it => [String(keyFn(it)), JSON.stringify(it)]);
-        // Limpiar y escribir
-        await gapi('POST', `${SHEETS_API}/${state.sheetId}/values/${encodeURIComponent(tab + '!A:B')}:clear`, {});
-        if (rows.length === 0) return;
+        // Una sola escritura: las filas sobrantes se vacían sin borrar antes la pestaña
+        if (filas[tabKey] === undefined) await sheetRead(tabKey);
+        const total = rows.length;
+        while (rows.length < filas[tabKey]) rows.push(['', '']);
+        if (!rows.length) return;
         await gapi('POST', `${SHEETS_API}/${state.sheetId}/values:batchUpdate`, {
             valueInputOption: 'RAW',
             data: [{ range: `${tab}!A1`, values: rows }]
         });
+        filas[tabKey] = total;
     }
 
-    async function readEntity(tabKey) {
+    async function readEntity(tabKey, usarCache) {
         await ensureSpreadsheet();
-        const items = await sheetRead(tabKey);
+        const items = usarCache && cache[tabKey] ? JSON.parse(cache[tabKey]) : await sheetRead(tabKey);
+        cache[tabKey] = JSON.stringify(items);
         if (tabKey === 'preferences' || tabKey === 'accountBalance') {
             return items.length > 0 ? items[0] : { ...DEFAULTS[tabKey] };
         }
@@ -449,7 +459,9 @@
 
     async function writeEntity(tabKey, items) {
         await ensureSpreadsheet();
+        delete cache[tabKey];
         await sheetWrite(tabKey, items);
+        cache[tabKey] = JSON.stringify(items);
     }
 
     // ---------- Lógica de negocio (portada de server.js) ----------
@@ -624,7 +636,7 @@
         try {
             // ===== OPERACIONES =====
             if (resource === 'operations') {
-                const ops = await readEntity('operations');
+                const ops = await readEntity('operations', method === 'GET');
                 if (!id) {
                     if (method === 'GET') return jsonResponse(ops);
                     if (method === 'POST') {
@@ -650,8 +662,12 @@
                         if (!(body && (body.hasOwnProperty('colorMarca') || body.hasOwnProperty('color')))) {
                             updated.colorMarca = calculateAutoColor(updated);
                         }
+                        const quitadas = (ops[index].images || []).filter(f => !(updated.images || []).includes(f));
                         ops[index] = updated;
                         await writeEntity('operations', ops);
+                        for (const f of quitadas) {
+                            await gapi('PATCH', `${DRIVE_API}/files/${f}`, { trashed: true }).catch(e => console.warn('No se pudo enviar a la papelera', e));
+                        }
                         return jsonResponse(updated);
                     }
                     if (method === 'DELETE' && !sub) {
@@ -735,7 +751,7 @@
 
             // ===== ACCIONES =====
             if (resource === 'actions') {
-                const actions = await readEntity('actions');
+                const actions = await readEntity('actions', method === 'GET');
                 if (!id) {
                     if (method === 'GET') return jsonResponse(actions);
                     if (method === 'POST') {
@@ -756,7 +772,7 @@
 
             // ===== ESTRATEGIAS =====
             if (resource === 'strategies') {
-                const strategies = await readEntity('strategies');
+                const strategies = await readEntity('strategies', method === 'GET');
                 if (!id) {
                     if (method === 'GET') return jsonResponse(strategies);
                     if (method === 'POST') {
@@ -789,8 +805,8 @@
             // ===== HISTORIAL DE CUENTA / RETIROS =====
             if (resource === 'account-history' || resource === 'withdrawals') {
                 const tabKey = resource === 'account-history' ? 'accountHistory' : 'withdrawals';
-                const items = await readEntity(tabKey);
-                const balance = await readEntity('accountBalance');
+                const items = await readEntity(tabKey, method === 'GET');
+                const balance = method === 'GET' ? null : await readEntity('accountBalance');
                 const isHistory = resource === 'account-history';
                 const sign = isHistory ? 1 : -1;
 
@@ -833,7 +849,7 @@
 
             // ===== PREFERENCIAS =====
             if (resource === 'preferences') {
-                const prefs = await readEntity('preferences');
+                const prefs = await readEntity('preferences', method === 'GET');
                 if (method === 'GET') return jsonResponse(prefs);
                 if (method === 'PUT') {
                     const updated = { ...prefs, ...(body || {}) };
@@ -844,7 +860,7 @@
 
             // ===== SALDO =====
             if (resource === 'account-balance') {
-                const balance = await readEntity('accountBalance');
+                const balance = await readEntity('accountBalance', method === 'GET');
                 if (method === 'GET') return jsonResponse(balance);
                 if (method === 'PUT') {
                     if ((balance.locked || balance.bloqueada) && body && body.currentAmount !== undefined) {
@@ -858,7 +874,7 @@
 
             // ===== ESTADÍSTICAS =====
             if (resource === 'statistics' && method === 'GET') {
-                const ops = await readEntity('operations');
+                const ops = await readEntity('operations', true);
                 return jsonResponse(computeStatistics(ops));
             }
 
@@ -872,10 +888,29 @@
     // ---------- API pública ----------
 
     async function apiFetch(url, options = {}) {
-        if (state.mode === 'local') {
-            return fetch(url, options);
+        const escribe = options.method && options.method !== 'GET';
+        let aviso = document.getElementById('avisoGuardando');
+        if (escribe) {
+            if (!aviso) {
+                // <dialog> modal: queda por encima de otras ventanas e impide el doble clic
+                aviso = document.createElement('dialog');
+                aviso.id = 'avisoGuardando';
+                aviso.textContent = '⏳ Guardando…';
+                document.body.appendChild(aviso);
+            }
+            pendientes++;
+            if (!aviso.open) aviso.showModal();
         }
-        return handleApi(url, options);
+        try {
+            const res = await (state.mode === 'local' ? fetch(url, options) : handleApi(url, options));
+            if (escribe && !res.ok) {
+                const err = await res.clone().json().catch(() => ({}));
+                alert('❌ No se guardó: ' + (err.error || res.status));
+            }
+            return res;
+        } finally {
+            if (escribe && --pendientes === 0) aviso.close();
+        }
     }
 
     function imageUrl(id) {

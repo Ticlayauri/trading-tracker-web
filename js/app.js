@@ -1414,7 +1414,11 @@ async function saveNewOperation(e) {
 
             colorMarca: null, // Dejar que el servidor calcule el color automático
 
-            bloqueada: locked || false
+            bloqueada: false, // se bloquea al final, para no rechazar opciones
+
+            codigo: nuevoCodigo(buyDate, action, type),
+
+            ...camposExtra('new')
 
         };
 
@@ -1582,7 +1586,7 @@ async function saveNewOperation(e) {
 
                 const formDataImg = new FormData();
 
-                formDataImg.append('image', file);
+                formDataImg.append('image', nombrarFoto(file, operation, i + 1));
 
                 
 
@@ -1635,6 +1639,8 @@ async function saveNewOperation(e) {
         }
 
         
+
+        if (locked) await apiFetch(`/api/operations/${operation.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bloqueada: true }) });
 
         // Recargar datos y actualizar UI
 
@@ -1850,7 +1856,9 @@ async function saveOperation(e) {
 
         colorMarca: document.getElementById('operationColor').value,
 
-        bloqueada: document.getElementById('operationLocked').checked
+        bloqueada: false,
+
+        ...camposExtra('edit')
 
     };
 
@@ -1945,6 +1953,8 @@ async function saveOperation(e) {
         }
 
         
+
+        if (document.getElementById('operationLocked').checked) await apiFetch(`/api/operations/${operation.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bloqueada: true }) });
 
         await loadAllData();
 
@@ -2054,7 +2064,9 @@ async function handleImageUpload(e) {
 
         const formData = new FormData();
 
-        formData.append('image', file);
+        const actual = appState.operations.find(o => o.id === operationId);
+
+        formData.append('image', nombrarFoto(file, actual, (actual.images || []).length + 1));
 
         
 
