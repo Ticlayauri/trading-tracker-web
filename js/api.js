@@ -345,6 +345,14 @@
             candidates.push({ sheetId: localSheetId, folderId: localStorage.getItem('tt_drive_folder') });
         }
 
+        // Atajo: si la única config coincide con la de este navegador, no hace falta verificar más
+        if (candidates.length === 1 && candidates[0].folderId && candidates[0].sheetId === localSheetId) {
+            state.sheetId = localSheetId;
+            state.folderId = candidates[0].folderId;
+            state.backendReady = true;
+            return;
+        }
+
         // Elegir el primer Sheet existente que tenga datos; si ninguno tiene, el primero válido
         let chosen = null;
         let firstValid = null;
@@ -359,6 +367,7 @@
             state.sheetId = chosen.sheetId;
             state.folderId = chosen.folderId || null;
             state.backendReady = true;
+            localStorage.setItem('tt_sheet_id', state.sheetId);
             await ensureDriveFolder();
             await saveRemoteConfig().catch(() => {});
             return;
@@ -416,44 +425,62 @@
     // Al volver a la app se descartan los datos en memoria (otro dispositivo pudo cambiarlos)
     document.addEventListener('visibilitychange', () => { Object.keys(cache).forEach(k => delete cache[k]); });
 
-    async function sheetRead(tabKey) {
-        const tab = TABS[tabKey];
-        const res = await gapi('GET',
-            `${SHEETS_API}/${state.sheetId}/values/${encodeURIComponent(tab + '!A:B')}`);
-        const data = await res.json();
-        const rows = data.values || [];
-        filas[tabKey] = rows.length;
-        return rows
-            .filter(r => r && r.length > 1 && r[1] !== undefined && r[1] !== '')
-            .map(r => {
-                try { return JSON.parse(r[1]); } catch (e) { return null; }
-            })
-            .filter(v => v !== null);
+    const crudo = {};
+    let carga = null;
+
+    function interpretar(tabKey, rows) {
+        crudo[tabKey] = rows;
+        const items = rows.filter(r => r && r[1]).map(r => {
+            try { return JSON.parse(r[1]); } catch (e) { return null; }
+        }).filter(v => v !== null);
+        if (tabKey === 'preferences' || tabKey === 'accountBalance') return items[0] || { ...DEFAULTS[tabKey] };
+        return items;
     }
 
+    async function sheetRead(tabKey) {
+        const res = await gapi('GET', `${SHEETS_API}/${state.sheetId}/values/${encodeURIComponent(TABS[tabKey] + '!A:B')}`);
+        return interpretar(tabKey, (await res.json()).values || []);
+    }
+
+    // Todas las pestañas en una sola llamada
+    function cargarTodo() {
+        if (!carga) carga = (async () => {
+            const claves = Object.keys(TABS);
+            const q = claves.map(k => 'ranges=' + encodeURIComponent(TABS[k] + '!A:B')).join('&');
+            const res = await gapi('GET', `${SHEETS_API}/${state.sheetId}/values:batchGet?${q}`);
+            const data = await res.json();
+            claves.forEach((k, i) => { cache[k] = JSON.stringify(interpretar(k, data.valueRanges[i].values || [])); });
+        })().finally(() => { carga = null; });
+        return carga;
+    }
+
+    // Solo se escriben las filas que cambiaron; las nuevas se insertan al final
     async function sheetWrite(tabKey, items) {
         const tab = TABS[tabKey];
-        const keyFn = KEY_FN[tabKey];
-        const rows = (items || []).map(it => [String(keyFn(it)), JSON.stringify(it)]);
-        // Una sola escritura: las filas sobrantes se vacían sin borrar antes la pestaña
-        if (filas[tabKey] === undefined) await sheetRead(tabKey);
-        const total = rows.length;
-        while (rows.length < filas[tabKey]) rows.push(['', '']);
-        if (!rows.length) return;
-        await gapi('POST', `${SHEETS_API}/${state.sheetId}/values:batchUpdate`, {
-            valueInputOption: 'RAW',
-            data: [{ range: `${tab}!A1`, values: rows }]
+        if (!crudo[tabKey]) await sheetRead(tabKey);
+        const nuevas = new Map((items || []).map(it => [String(KEY_FN[tabKey](it)), JSON.stringify(it)]));
+        const data = [];
+        crudo[tabKey].forEach((r, i) => {
+            if (!r || !r[1]) return;
+            const k = String(r[0]), v = nuevas.get(k);
+            if (v !== r[1]) data.push({ range: `${tab}!A${i + 1}:B${i + 1}`, values: [v === undefined ? ['', ''] : [k, v]] });
+            nuevas.delete(k);
         });
-        filas[tabKey] = total;
+        delete crudo[tabKey];
+        if (data.length) await gapi('POST', `${SHEETS_API}/${state.sheetId}/values:batchUpdate`, { valueInputOption: 'RAW', data });
+        if (nuevas.size) await gapi('POST',
+            `${SHEETS_API}/${state.sheetId}/values/${encodeURIComponent(tab + '!A:B')}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+            { values: [...nuevas] });
     }
 
     async function readEntity(tabKey, usarCache) {
         await ensureSpreadsheet();
-        const items = usarCache && cache[tabKey] ? JSON.parse(cache[tabKey]) : await sheetRead(tabKey);
-        cache[tabKey] = JSON.stringify(items);
-        if (tabKey === 'preferences' || tabKey === 'accountBalance') {
-            return items.length > 0 ? items[0] : { ...DEFAULTS[tabKey] };
+        if (usarCache) {
+            if (!cache[tabKey]) await cargarTodo();
+            return JSON.parse(cache[tabKey]);
         }
+        const items = await sheetRead(tabKey);
+        cache[tabKey] = JSON.stringify(items);
         return items;
     }
 
@@ -461,7 +488,7 @@
         await ensureSpreadsheet();
         delete cache[tabKey];
         await sheetWrite(tabKey, items);
-        cache[tabKey] = JSON.stringify(items);
+        cache[tabKey] = JSON.stringify(tabKey === 'preferences' || tabKey === 'accountBalance' ? items[0] : items);
     }
 
     // ---------- Lógica de negocio (portada de server.js) ----------
@@ -672,8 +699,9 @@
                     }
                     if (method === 'DELETE' && !sub) {
                         if (ops[index].bloqueada) return errorResponse('Operación bloqueada', 403);
-                        ops.splice(index, 1);
+                        const [borrada] = ops.splice(index, 1);
                         await writeEntity('operations', ops);
+                        await Promise.all((borrada.images || []).map(f => gapi('PATCH', `${DRIVE_API}/files/${f}`, { trashed: true }).catch(e => console.warn(e))));
                         return jsonResponse({ success: true });
                     }
                     // sub-rutas de opciones
@@ -916,7 +944,7 @@
     function imageUrl(id) {
         if (!id) return '';
         if (state.mode === 'cloud') {
-            return `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w1600`;
+            return `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w400`;
         }
         return `/images/${id}`;
     }
@@ -1001,7 +1029,14 @@
 
     window.apiFetch = apiFetch;
     window.imageUrl = imageUrl;
+    async function renombrarFoto(id, base) {
+        const actual = await (await gapi('GET', `${DRIVE_API}/files/${id}?fields=name`)).json();
+        const name = base + ((actual.name || '').match(/\.\w+$/) || ['.png'])[0];
+        if (name !== actual.name) await gapi('PATCH', `${DRIVE_API}/files/${id}`, { name });
+    }
+
     window.TrackerAPI = {
+        renombrarFoto,
         init,
         migrateFromLocal,
         get mode() { return state.mode; },

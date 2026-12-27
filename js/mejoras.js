@@ -32,9 +32,32 @@ function nuevoCodigo(fecha, accion, tipo) {
 const codigoDe = op => op.codigo ||
     `${limpio(op.fechaCompra)}-${limpio(op.accion)}-${op.tipoOpcion}-${String(op.id).slice(-3)}`.toUpperCase();
 
-function nombrarFoto(file, op, n) {
-    const ext = (file.name.match(/\.\w+$/) || ['.png'])[0];
-    return new File([file], `${codigoDe(op)}_${n}${ext}`, { type: file.type });
+// Reduce las fotos grandes (máx. 1600 px) antes de subirlas y les pone el código
+async function nombrarFoto(file, op, n) {
+    let blob = file, ext = (file.name.match(/\.\w+$/) || ['.png'])[0];
+    try {
+        const img = await createImageBitmap(file);
+        const escala = 1600 / Math.max(img.width, img.height);
+        if (escala < 1 && file.type !== 'image/gif') {
+            const c = Object.assign(document.createElement('canvas'), { width: img.width * escala, height: img.height * escala });
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, c.width, c.height);
+            ctx.drawImage(img, 0, 0, c.width, c.height);
+            blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.9));
+            ext = '.jpg';
+        }
+    } catch (e) { console.warn('No se pudo reducir la imagen', e); }
+    return new File([blob], `${codigoDe(op)}_${n}${ext}`, { type: blob.type });
+}
+
+function armarOpciones(lista, compra) {
+    return lista.map((o, i) => {
+        const vendida = o.sellPrice !== null;
+        return { ...o, id: Date.now() + '-' + i + Math.random().toString(36).slice(2, 7),
+            status: vendida ? 'Vendida' : 'Comprada',
+            profitPercentage: vendida && compra > 0 ? (o.sellPrice - compra) / compra * 100 : null };
+    });
 }
 
 const pendientesDe = op => (op.opciones || []).filter(o => o.status !== 'Vendida');
@@ -53,25 +76,25 @@ function abrirVenta(id) {
     const libres = pendientesDe(op);
     const ahora = new Date();
     const d = document.createElement('dialog');
+    d.className = 'modal-content small venta';
     d.innerHTML = `<form method="dialog"><h3>Vender ${codigoDe(op)}</h3>
-      <p><label>Cantidad <input name="n" type="number" min="1" max="${libres.length}" value="1" required></label></p>
-      <p><label>Precio <input name="precio" type="number" min="0" step="0.01" required></label></p>
-      <p><label>Fecha <input name="fecha" type="date" value="${formatDateKey(ahora)}" required></label></p>
-      <p><label>Hora <input name="hora" type="time" value="${ahora.toTimeString().slice(0, 5)}" required></label></p>
-      <p><label>Motivo <select name="motivo"><option>Objetivo</option><option>Stop loss</option><option>Vencimiento</option><option>Otro</option></select></label></p>
-      <button value="ok">Vender</button> <button value="no" formnovalidate>Cancelar</button></form>`;
+      <div class="form-group"><label>Cantidad</label><input name="n" type="number" min="1" max="${libres.length}" value="1" required></div>
+      <div class="form-group"><label>Precio</label><input name="precio" type="number" min="0" step="0.01" required></div>
+      <div class="form-group"><label>Fecha</label><input name="fecha" type="date" value="${formatDateKey(ahora)}" required></div>
+      <div class="form-group"><label>Hora</label><input name="hora" type="time" value="${ahora.toTimeString().slice(0, 5)}" required></div>
+      <div class="form-group"><label>Motivo</label><select name="motivo"><option>Objetivo</option><option>Stop loss</option><option>Vencimiento</option><option>Otro</option></select></div>
+      <button class="btn btn-primary" value="ok">Vender</button> <button class="btn btn-secondary" value="no" formnovalidate>Cancelar</button></form>`;
     document.body.appendChild(d);
     d.onclose = async () => {
         const f = d.querySelector('form').elements;
         if (d.returnValue === 'ok') {
-            for (const o of libres.slice(0, Number(f.n.value))) {
-                const res = await apiFetch(`/api/operations/${id}/options/${o.id}`, {
-                    method: 'PUT', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ sellPrice: Number(f.precio.value), sellDate: f.fecha.value,
-                        sellTime: f.hora.value, motivoSalida: f.motivo.value })
-                });
-                if (!res.ok) break;
-            }
+            const precio = Number(f.precio.value);
+            const ids = new Set(libres.slice(0, Number(f.n.value)).map(o => o.id));
+            const opciones = op.opciones.map(o => !ids.has(o.id) ? o : { ...o, status: 'Vendida', sellPrice: precio,
+                sellDate: f.fecha.value, sellTime: f.hora.value, motivoSalida: f.motivo.value,
+                profitPercentage: op.precioCompra > 0 ? (precio - op.precioCompra) / op.precioCompra * 100 : null });
+            await apiFetch(`/api/operations/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ opciones, estado: opciones.every(o => o.status === 'Vendida') ? 'CERRADA' : 'ABIERTA' }) });
             await loadAllData();
             updateOperationsDisplay();
         }
@@ -123,6 +146,37 @@ function exportarCSV() {
 }
 
 const botonCSV = Object.assign(document.createElement('button'), { className: 'btn btn-primary', textContent: '📊 Exportar CSV (R Studio)', onclick: exportarCSV });
-document.querySelector('#panelExport .export-options')?.prepend(botonCSV);
+const seccion = document.createElement('div');
+seccion.className = 'export-section';
+seccion.innerHTML = '<h3>📊 Datos y fotos</h3>';
+const botonFotos = Object.assign(document.createElement('button'), { className: 'btn btn-secondary', textContent: '🖼️ Renombrar fotos antiguas', onclick: renombrarAntiguas });
+seccion.append(botonCSV, ' ', botonFotos);
+document.querySelector('#panelExport .export-options')?.prepend(seccion);
+
+async function renombrarAntiguas() {
+    if (TrackerAPI.mode !== 'cloud') return alert('Solo disponible en la versión web');
+    if (!confirm('¿Renombrar en Drive las fotos con el código de cada compra?')) return;
+    botonFotos.disabled = true;
+    let ok = 0, fallos = 0;
+    for (const op of appState.operations) {
+        for (const [i, id] of (op.images || []).entries()) {
+            botonFotos.textContent = `Renombrando… ${ok + fallos + 1}`;
+            try { await TrackerAPI.renombrarFoto(id, `${codigoDe(op)}_${i + 1}`); ok++; }
+            catch (e) { console.warn(e); fallos++; }
+        }
+        // Fija el código para que no cambie si luego se edita la compra
+        if (!op.codigo) await apiFetch(`/api/operations/${op.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ codigo: codigoDe(op), bloqueada: !!op.bloqueada, colorMarca: op.colorMarca }) });
+    }
+    await loadAllData();
+    botonFotos.disabled = false;
+    botonFotos.textContent = '🖼️ Renombrar fotos antiguas';
+    alert(`Fotos renombradas: ${ok}. Fallos: ${fallos}.`);
+}
+
+// Miniaturas pequeñas en las vistas previas; el visor usa la imagen grande
+const visorOriginal = openImageViewer;
+openImageViewer = (src, sources) => visorOriginal(src.replace('sz=w400', 'sz=w1600'),
+    sources && Array.from(sources, s => s.replace('sz=w400', 'sz=w1600')));
 // Vuelve a dibujar la lista para mostrar los botones nuevos, una vez cargados los datos
 const esperar = setInterval(() => { if (appState.operations?.length) { clearInterval(esperar); updateOperationsDisplay(); } }, 500);

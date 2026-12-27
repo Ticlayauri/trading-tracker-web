@@ -1589,3 +1589,12 @@ header h1 {
     padding: 12px;
     font-size: 15px;
 }
+
+/* Ventana Vender, aviso de guardado y código: usan las variables del tema */
+dialog.venta, #avisoGuardando { color: var(--text-color); background: var(--bg-color); border: 1px solid var(--border-color); border-radius: 8px; box-shadow: var(--shadow-lg); }
+dialog.venta { margin: auto; max-height: 90vh; overflow-y: auto; }
+dialog.venta h3 { margin-bottom: 15px; }
+#avisoGuardando { margin: auto; padding: 20px 30px; }
+dialog::backdrop { background: rgba(0,0,0,0.5); }
+[data-theme="dark"] input, [data-theme="dark"] select { color-scheme: dark; }
+.operation-row small { color: var(--text-secondary); }

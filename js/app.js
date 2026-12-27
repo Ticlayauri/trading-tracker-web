@@ -1428,36 +1428,6 @@ async function saveNewOperation(e) {
 
         
 
-        // Crear operación
-
-        const response = await apiFetch('/api/operations', {
-
-            method: 'POST',
-
-            headers: { 'Content-Type': 'application/json' },
-
-            body: JSON.stringify(formData)
-
-        });
-
-        
-
-        if (!response.ok) {
-
-            const errorData = await response.json().catch(() => ({ error: 'Error desconocido' }));
-
-            throw new Error(errorData.error || 'Error al crear la operación');
-
-        }
-
-        
-
-        const operation = await response.json();
-
-        console.log('Operación creada:', operation.id);
-
-        
-
         // Obtener datos de opciones del formulario si fueron generados
 
         const optionsRows = document.querySelectorAll('#newOperationOptionsList .option-form-row');
@@ -1534,39 +1504,36 @@ async function saveNewOperation(e) {
 
         
 
-        // Crear todas las opciones
+        formData.opciones = armarOpciones(optionsToCreate, formData.precioCompra);
+        formData.bloqueada = locked && !document.getElementById('newOperationImages').files.length;
 
-        console.log(`Creando ${optionsToCreate.length} opciones...`);
+        // Crear operación
 
-        for (let i = 0; i < optionsToCreate.length; i++) {
+        const response = await apiFetch('/api/operations', {
 
-            const optData = optionsToCreate[i];
+            method: 'POST',
 
-            const optResponse = await apiFetch(`/api/operations/${operation.id}/options`, {
+            headers: { 'Content-Type': 'application/json' },
 
-                method: 'POST',
+            body: JSON.stringify(formData)
 
-                headers: { 'Content-Type': 'application/json' },
+        });
 
-                body: JSON.stringify(optData)
+        
 
-            });
+        if (!response.ok) {
 
-            
+            const errorData = await response.json().catch(() => ({ error: 'Error desconocido' }));
 
-            if (!optResponse.ok) {
-
-                console.error(`Error creando opción ${i + 1}`);
-
-            } else {
-
-                const createdOption = await optResponse.json();
-
-                console.log(`Opción ${i + 1} creada:`, createdOption.id);
-
-            }
+            throw new Error(errorData.error || 'Error al crear la operación');
 
         }
+
+        
+
+        const operation = await response.json();
+
+        console.log('Operación creada:', operation.id);
 
         
 
@@ -1578,51 +1545,14 @@ async function saveNewOperation(e) {
 
             console.log(`Subiendo ${imageFiles.length} imágenes...`);
 
-            const images = [];
+            const images = (await Promise.all([...imageFiles].map(async (file, i) => {
+                const fd = new FormData();
+                fd.append('image', await nombrarFoto(file, operation, i + 1));
+                const r = await apiFetch('/api/upload-image', { method: 'POST', body: fd });
+                return r.ok ? (await r.json()).filename : null;
+            }))).filter(Boolean);
 
-            for (let i = 0; i < imageFiles.length; i++) {
-
-                const file = imageFiles[i];
-
-                const formDataImg = new FormData();
-
-                formDataImg.append('image', nombrarFoto(file, operation, i + 1));
-
-                
-
-                try {
-
-                    const imgResponse = await apiFetch('/api/upload-image', {
-
-                        method: 'POST',
-
-                        body: formDataImg
-
-                    });
-
-                    
-
-                    if (imgResponse.ok) {
-
-                        const imgResult = await imgResponse.json();
-
-                        images.push(imgResult.filename);
-
-                        console.log(`Imagen ${i + 1} subida:`, imgResult.filename);
-
-                    }
-
-                } catch (imgError) {
-
-                    console.error(`Error subiendo imagen ${i + 1}:`, imgError);
-
-                }
-
-            }
-
-            
-
-            if (images.length > 0) {
+            if (images.length > 0 || locked) {
 
                 await apiFetch(`/api/operations/${operation.id}`, {
 
@@ -1630,7 +1560,7 @@ async function saveNewOperation(e) {
 
                     headers: { 'Content-Type': 'application/json' },
 
-                    body: JSON.stringify({ images: images })
+                    body: JSON.stringify({ images: images, bloqueada: locked })
 
                 });
 
@@ -1640,7 +1570,6 @@ async function saveNewOperation(e) {
 
         
 
-        if (locked) await apiFetch(`/api/operations/${operation.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bloqueada: true }) });
 
         // Recargar datos y actualizar UI
 
@@ -2066,7 +1995,7 @@ async function handleImageUpload(e) {
 
         const actual = appState.operations.find(o => o.id === operationId);
 
-        formData.append('image', nombrarFoto(file, actual, (actual.images || []).length + 1));
+        formData.append('image', await nombrarFoto(file, actual, (actual.images || []).length + 1));
 
         
 

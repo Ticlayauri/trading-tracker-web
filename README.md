@@ -109,4 +109,4 @@ Con el servidor local corriendo (`npm start`), abrir la web en modo nube → ⚙
 - **Exportar CSV**: una fila por venta, más una por las opciones pendientes. No sumar `comision` por fila: se repite en cada compra.
 - Código nuevo en `public/js/mejoras.js` (se carga al final).
 
-Pendiente: lectura inicial con `batchGet`, guardar compra y opciones en una sola llamada, reducir/subir imágenes en paralelo y miniaturas, renombrar fotos antiguas, y control completo de ediciones simultáneas.
+Segunda entrega: lectura con `batchGet`, compra y opciones (y ventas múltiples) en una sola escritura, escritura solo de filas cambiadas (reduce, no elimina, choques entre dispositivos), fotos reducidas y subidas en paralelo, miniaturas, botón para renombrar fotos antiguas, papelera al eliminar compras y estilos según el tema (`css/style.css`).
