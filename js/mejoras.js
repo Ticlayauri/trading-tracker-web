@@ -82,16 +82,25 @@ function abrirVenta(id) {
       <div class="form-group"><label>Precio</label><input name="precio" type="number" min="0" step="0.01" required></div>
       <div class="form-group"><label>Fecha</label><input name="fecha" type="date" value="${formatDateKey(ahora)}" required></div>
       <div class="form-group"><label>Hora</label><input name="hora" type="time" value="${ahora.toTimeString().slice(0, 5)}" required></div>
-      <div class="form-group"><label>Motivo</label><select name="motivo"><option>Objetivo</option><option>Stop loss</option><option>Vencimiento</option><option>Otro</option></select></div>
+      <div class="form-group"><label>Motivo</label><select name="motivo">${opcionesMotivo()}</select><input name="nuevo" placeholder="Escribe el motivo" maxlength="80" hidden><div class="chips"></div></div>
       <button class="btn btn-primary" value="ok">Vender</button> <button class="btn btn-secondary" value="no" formnovalidate>Cancelar</button></form>`;
     document.body.appendChild(d);
+    prepararMotivos(d.querySelector('form').elements, d.querySelector('.chips'));
     d.onclose = async () => {
         const f = d.querySelector('form').elements;
         if (d.returnValue === 'ok') {
             const precio = Number(f.precio.value);
+            let motivo = f.motivo.value;
+            if (!FIJOS.includes(motivo)) {
+                if (motivo === NUEVO) motivo = f.nuevo.value.trim() || 'Otro';
+                // El último usado queda primero; si ya existe (sin importar mayúsculas) se reutiliza
+                const igual = [...FIJOS, ...misMotivos()].find(m => m.toLowerCase() === motivo.toLowerCase());
+                if (igual) motivo = igual;
+                if (!FIJOS.includes(motivo) && motivo !== 'Otro') await guardarMotivos([motivo, ...misMotivos().filter(m => m !== motivo)]);
+            }
             const ids = new Set(libres.slice(0, Number(f.n.value)).map(o => o.id));
             const opciones = op.opciones.map(o => !ids.has(o.id) ? o : { ...o, status: 'Vendida', sellPrice: precio,
-                sellDate: f.fecha.value, sellTime: f.hora.value, motivoSalida: f.motivo.value,
+                sellDate: f.fecha.value, sellTime: f.hora.value, motivoSalida: motivo,
                 profitPercentage: op.precioCompra > 0 ? (precio - op.precioCompra) / op.precioCompra * 100 : null });
             await apiFetch(`/api/operations/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ opciones, estado: opciones.every(o => o.status === 'Vendida') ? 'CERRADA' : 'ABIERTA' }) });
@@ -103,9 +112,9 @@ function abrirVenta(id) {
     d.showModal();
 }
 
-function exportarCSV() {
+function filasVentas(ops) {
     const filas = [];
-    for (const op of appState.operations) {
+    for (const op of ops) {
         const grupos = new Map();
         for (const o of op.opciones || []) {
             const vendida = o.status === 'Vendida';
@@ -136,6 +145,11 @@ function exportarCSV() {
             });
         });
     }
+    return filas;
+}
+
+function exportarCSV() {
+    const filas = filasVentas(appState.operations);
     if (!filas.length) return alert('No hay compras para exportar');
     const celda = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const csv = [Object.keys(filas[0]), ...filas.map(Object.values)].map(f => f.map(celda).join(',')).join('\n');
@@ -180,3 +194,159 @@ openImageViewer = (src, sources) => visorOriginal(src.replace('sz=w400', 'sz=w16
     sources && Array.from(sources, s => s.replace('sz=w400', 'sz=w1600')));
 // Vuelve a dibujar la lista para mostrar los botones nuevos, una vez cargados los datos
 const esperar = setInterval(() => { if (appState.operations?.length) { clearInterval(esperar); updateOperationsDisplay(); } }, 500);
+
+// ---------- Motivos personalizados ----------
+var FIJOS = ['Objetivo', 'Stop loss', 'Vencimiento'];
+var NUEVO = '__nuevo';
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function misMotivos() { return appState.preferences?.motivos || []; }
+async function guardarMotivos(motivos) {
+    const res = await apiFetch('/api/preferences', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ motivos }) });
+    if (res.ok) appState.preferences = { ...appState.preferences, motivos };
+}
+function opcionesMotivo() {
+    return [...FIJOS, ...misMotivos()].map(m => `<option>${esc(m)}</option>`).join('') + `<option value="${NUEVO}">Otro (nuevo)…</option>`;
+}
+function prepararMotivos(f, chips) {
+    f.motivo.onchange = () => { f.nuevo.hidden = f.nuevo.required = f.motivo.value !== NUEVO; f.nuevo.hidden = !f.nuevo.required; };
+    const pintar = () => {
+        chips.innerHTML = '';
+        misMotivos().forEach(m => {
+            const b = Object.assign(document.createElement('button'), { type: 'button', className: 'chip', textContent: `${m} ✕` });
+            b.onclick = async () => {
+                if (!confirm(`¿Quitar "${m}" de la lista?`)) return;
+                await guardarMotivos(misMotivos().filter(x => x !== m));
+                f.motivo.innerHTML = opcionesMotivo();
+                f.motivo.onchange();
+                pintar();
+            };
+            chips.appendChild(b);
+        });
+    };
+    pintar();
+}
+
+// Corregir el motivo de ventas ya registradas desde la edición de la compra
+const llenarConExtras = populateOperationForm;
+populateOperationForm = function (op) {
+    llenarConExtras(op);
+    $id('motivosEdit')?.remove();
+    const vendidas = (op.opciones || []).filter(o => o.status === 'Vendida');
+    if (!vendidas.length) return;
+    const caja = document.createElement('div');
+    caja.id = 'motivosEdit';
+    caja.dataset.op = op.id;
+    caja.innerHTML = vendidas.map((o, i) => {
+        const lista = [...new Set(['', ...FIJOS, ...misMotivos(), o.motivoSalida || ''])];
+        return `<div class="form-group"><label>Motivo de salida, opción vendida ${i + 1} ($${esc(o.sellPrice)})</label><select data-id="${esc(o.id)}">` +
+            lista.map(m => `<option value="${esc(m)}" ${m === (o.motivoSalida || '') ? 'selected' : ''}>${esc(m) || 'Sin motivo'}</option>`).join('') + '</select></div>';
+    }).join('');
+    $id('edit_precioAccion')?.parentElement.after(caja);
+};
+const extrasBase = camposExtra;
+camposExtra = function (form) {
+    const datos = extrasBase(form), caja = $id('motivosEdit');
+    if (form !== 'edit' || !caja) return datos;
+    const op = appState.operations.find(o => String(o.id) === caja.dataset.op);
+    const nuevos = new Map([...caja.querySelectorAll('select')].map(s => [s.dataset.id, s.value]));
+    if (op) datos.opciones = op.opciones.map(o => nuevos.has(String(o.id)) ? { ...o, motivoSalida: nuevos.get(String(o.id)) } : o);
+    return datos;
+};
+
+// ---------- Gráfico de evolución del capital ----------
+const lienzo = $id('capitalEvolutionChart');
+if (lienzo) {
+    const marco = document.createElement('div');
+    marco.style.cssText = 'position:relative;height:350px;max-height:60vh';
+    lienzo.before(marco);
+    marco.appendChild(lienzo);
+}
+function ajustarGrafico() {
+    const g = chartInstances.capitalEvolution;
+    if (!g) return;
+    const css = getComputedStyle(document.documentElement);
+    const texto = css.getPropertyValue('--text-color').trim(), linea = css.getPropertyValue('--border-color').trim();
+    g.options.maintainAspectRatio = false;
+    g.options.plugins.legend.labels.color = texto;
+    for (const eje of Object.values(g.options.scales)) { eje.ticks.color = texto; eje.grid.color = linea; }
+    g.update();
+    g.resize();
+}
+const graficoOriginal = updateCapitalEvolutionChart;
+updateCapitalEvolutionChart = async function (...args) { await graficoOriginal(...args); ajustarGrafico(); };
+new MutationObserver(ajustarGrafico).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] });
+
+// ---------- Exportaciones ----------
+const hoy = () => formatDateKey(new Date());
+function datosOperaciones() {
+    const desde = $id('exportDateFrom').value, hasta = $id('exportDateTo').value, orden = $id('exportOperationsSort').value;
+    const ops = sortOperations(appState.operations.filter(o => (!desde || o.fechaCompra >= desde) && (!hasta || o.fechaCompra <= hasta)), orden);
+    const filas = filasVentas(ops);
+    if ($id('exportOperationsView').value === 'ungrouped') {
+        if (orden.startsWith('profit')) filas.sort((a, b) => ((a.ganancia_pct ?? -Infinity) - (b.ganancia_pct ?? -Infinity)) * (orden.endsWith('asc') ? 1 : -1));
+        return filas;
+    }
+    return ops.map(op => {
+        const propias = filas.filter(f => f.compra_id === codigoDe(op));
+        const ventas = propias.filter(f => f.venta_n);
+        const n = ventas.reduce((s, f) => s + f.cant_vendida, 0);
+        const prom = k => n ? +(ventas.reduce((s, f) => s + f[k] * f.cant_vendida, 0) / n).toFixed(2) : null;
+        return { compra_id: codigoDe(op), accion: op.accion, tipo: op.tipoOpcion, estrategia: op.estrategia?.nombre,
+            fecha_compra: op.fechaCompra, precio_compra: op.precioCompra, cant_comprada: (op.opciones || []).length,
+            cant_vendida: n, precio_venta_promedio: prom('precio_venta'), ganancia_pct_promedio: prom('ganancia_pct'),
+            ultima_venta: ventas.map(f => f.fecha_venta).sort().pop() };
+    });
+}
+exportOperationsExcel = async function () {
+    const filas = datosOperaciones();
+    if (!filas.length) return alert('No hay datos para exportar');
+    const libro = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(filas), 'Operaciones');
+    XLSX.writeFile(libro, `operaciones-${hoy()}.xlsx`);
+};
+exportOperationsPDF = async function () {
+    const filas = datosOperaciones();
+    if (!filas.length) return alert('No hay datos para exportar');
+    const doc = new window.jspdf.jsPDF();
+    doc.setFontSize(16);
+    doc.text('Operaciones de Trading', 14, 18);
+    doc.setFontSize(9);
+    let y = 28;
+    for (const f of filas) {
+        const texto = Object.entries(f).filter(([, v]) => v !== null && v !== undefined && v !== '').map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`).join(' | ');
+        const lineas = doc.splitTextToSize(texto, 180);
+        if (y + lineas.length * 4 > 285) { doc.addPage(); y = 18; }
+        doc.text(lineas, 14, y);
+        y += lineas.length * 4 + 4;
+    }
+    doc.save(`operaciones-${hoy()}.pdf`);
+};
+const statsExcelOriginal = exportStatsExcel;
+const refrescarStats = async () => { statisticsData = await (await apiFetch('/api/statistics')).json(); };
+exportStatsExcel = async function () { await refrescarStats(); await statsExcelOriginal(); };
+exportStatsPDF = async function () {
+    await refrescarStats();
+    const s = statisticsData, tipo = $id('exportStatsChartType').value, doc = new window.jspdf.jsPDF();
+    doc.setFontSize(16);
+    doc.text('Estadísticas de Trading', 14, 18);
+    doc.setFontSize(10);
+    doc.text([`Total de opciones: ${s.totalOptions}`, `Vendidas: ${s.soldOptions}`, `Con ganancia: ${s.profitableOptions}`, `Con pérdida: ${s.lossOptions}`], 14, 28);
+    // El circular reparte cantidades; barras y líneas muestran la ganancia promedio por acción
+    const pie = tipo === 'pie';
+    const c = Object.assign(document.createElement('canvas'), { width: 900, height: 450 });
+    const g = new Chart(c, { type: tipo,
+        data: { labels: pie ? ['Con ganancia', 'Con pérdida', 'Otras'] : s.byAction.map(a => a.accion || a.action),
+            datasets: [{ label: pie ? 'Opciones' : 'Ganancia promedio %',
+                data: pie ? [s.profitableOptions, s.lossOptions, s.totalOptions - s.profitableOptions - s.lossOptions] : s.byAction.map(a => a.averageProfit),
+                backgroundColor: pie ? ['#2ecc71', '#e74c3c', '#95a5a6'] : '#3498db' }] },
+        options: { responsive: false, animation: false } });
+    doc.addImage(c.toDataURL('image/png'), 'PNG', 14, 55, 180, 90);
+    g.destroy();
+    let y = 155;
+    for (const a of s.byAction) {
+        if (y > 285) { doc.addPage(); y = 18; }
+        doc.text(`${a.accion || a.action}: ${a.averageProfit.toFixed(2)}% (${a.count} opciones)`, 14, y);
+        y += 6;
+    }
+    doc.save(`estadisticas-${hoy()}.pdf`);
+};

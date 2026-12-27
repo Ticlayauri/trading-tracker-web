@@ -1598,3 +1598,7 @@ dialog.venta h3 { margin-bottom: 15px; }
 dialog::backdrop { background: rgba(0,0,0,0.5); }
 [data-theme="dark"] input, [data-theme="dark"] select { color-scheme: dark; }
 .operation-row small { color: var(--text-secondary); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chip { border: 1px solid var(--border-color); border-radius: 12px; padding: 4px 10px; background: var(--bg-secondary); color: var(--text-color); cursor: pointer; }
+dialog.venta input[hidden] { display: none; }
+dialog.venta input[name="nuevo"] { margin-top: 8px; }

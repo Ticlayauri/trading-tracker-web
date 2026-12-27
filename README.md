@@ -110,3 +110,5 @@ Con el servidor local corriendo (`npm start`), abrir la web en modo nube → ⚙
 - Código nuevo en `public/js/mejoras.js` (se carga al final).
 
 Segunda entrega: lectura con `batchGet`, compra y opciones (y ventas múltiples) en una sola escritura, escritura solo de filas cambiadas (reduce, no elimina, choques entre dispositivos), fotos reducidas y subidas en paralelo, miniaturas, botón para renombrar fotos antiguas, papelera al eliminar compras y estilos según el tema (`css/style.css`).
+
+Tercera entrega: motivos de venta personalizados (guardados en `preferences.motivos`, con ✕ y edición desde la compra), gráfico de capital con altura fija y colores del tema, y exportaciones: la vista agrupada/desagrupada y el tipo de gráfico (PDF de estadísticas) ya funcionan; Excel/PDF de operaciones incluyen las ventas.
